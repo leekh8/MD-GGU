@@ -2,20 +2,26 @@
 #    정적으로 짚은 원인 셋을 아래에 적어 둔다.
 
 # ----------------------------------------------------------------- 1. 빌드
-FROM gradle:7.5.1-jdk17 AS builder
+# 🛑 Gradle 은 저장소의 wrapper(gradlew, 8.13)로 돌린다. 전에는 `gradle:7.5.1`
+#    이미지의 Gradle 을 썼는데, Spring Boot 3.5 는 Gradle 7.6.4 이상을 요구한다.
+#    wrapper 를 쓰면 CI, 로컬, 이미지가 같은 Gradle 로 빌드한다. 배포본은
+#    gradle-wrapper.properties 의 distributionSha256Sum 으로 검증된다.
+FROM eclipse-temurin:17-jdk AS builder
 WORKDIR /app
 
+COPY gradlew ./
+COPY gradle ./gradle
 # 🛑 `settings.gradle` 을 **같이 넣는다.** 빠뜨리면 Gradle 이 폴더 이름(`app`)을
 #    프로젝트 이름으로 써서 jar 이름이 로컬과 달라진다.
 COPY settings.gradle build.gradle ./
 COPY src ./src
+# Windows 에서 커밋하면 실행 비트나 줄끝이 흐트러질 수 있다
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
 
 # 🛑 **`build` 가 아니라 `bootJar` 다.**
-#    `gradle build` 는 테스트를 돈다. 이 프로젝트에는 테스트가 셋 있고
-#    (AuthControllerTest, DocumentControllerTest, UserServiceTest) 스프링
-#    컨텍스트와 DB 설정을 요구한다. 배포 빌드에 DB 가 없으니 거기서 죽는다.
-#    테스트는 CI 가 돌 일이고, 이미지 빌드가 할 일은 실행 가능한 jar 하나다.
-RUN gradle bootJar --no-daemon
+#    `gradle build` 는 테스트를 돈다. 테스트는 CI(.github/workflows/ci.yml)가
+#    돌 일이고, 이미지 빌드가 할 일은 실행 가능한 jar 하나다.
+RUN ./gradlew bootJar --no-daemon
 
 # 🛑 **jar 가 하나인지 센다.** `jar { enabled = false }` 를 빼면 plain jar 가
 #    같이 생기고, 그러면 아래 `COPY ... *.jar` 가 둘을 잡아
