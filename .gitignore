@@ -729,3 +729,6 @@ obj/
 !/gradle/wrapper/gradle-wrapper.jar
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,java,react,python,dart,flutter,git,node,intellij,visualstudiocode,androidstudio
+
+# Gradle wrapper for the Spring Boot backend (checked in so CI and Docker use the same Gradle)
+!/backend/mdggu-backend/gradle/wrapper/gradle-wrapper.jar

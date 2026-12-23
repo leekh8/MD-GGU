@@ -1,46 +1,39 @@
 import React from "react";
+import { describe, test, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
 import { AuthContext } from "./AuthProvider";
-import HomePage from "./HomePage";
+import HomePage from "./Home";
+
+// vi.mock 은 import 보다 먼저 올라가므로 대역은 팩토리 안에서 불러온다
+vi.mock("react-i18next", async () => (await import("../test-utils/i18nMock")).i18nMock());
+
+const renderWithUser = (user) =>
+  render(
+    <HelmetProvider>
+      <MemoryRouter>
+        <AuthContext.Provider value={{ user }}>
+          <HomePage />
+        </AuthContext.Provider>
+      </MemoryRouter>
+    </HelmetProvider>
+  );
 
 describe("HomePage", () => {
-  test("renders welcome message with username", () => {
-    render(
-      <AuthContext.Provider value={{ user: { username: "testuser" } }}>
-        <HomePage />
-      </AuthContext.Provider>
-    );
-    const welcomeMessage = screen.getByText(/Hello, testuser!/i);
-    expect(welcomeMessage).toBeInTheDocument();
+  test("로그인한 사용자 이름으로 인사하고 두 링크를 보인다", () => {
+    renderWithUser({ username: "testuser" });
 
-    const viewDocumentsLink = screen.getByText(/View Documents/i);
-    expect(viewDocumentsLink).toBeInTheDocument();
-    expect(viewDocumentsLink).toHaveAttribute("href", "/documents");
-
-    const startEditingLink = screen.getByText(/Start Editing/i);
-    expect(startEditingLink).toBeInTheDocument();
-    expect(startEditingLink).toHaveAttribute("href", "/editor");
+    expect(screen.getByText("welcomeUser:testuser")).toBeInTheDocument();
+    expect(screen.getByText("view documents")).toHaveAttribute("href", "/documents");
+    expect(screen.getByText("start editing")).toHaveAttribute("href", "/editor");
   });
 
-  test("renders welcome message for guest", () => {
-    render(
-      <AuthContext.Provider value={{ user: { username: "Guest" } }}>
-        <HomePage />
-      </AuthContext.Provider>
-    );
-    const welcomeMessage = screen.getByText(
-      /Explore our features to optimize your markdown documents!/i
-    );
-    expect(welcomeMessage).toBeInTheDocument();
-  });
+  test("비로그인이면 기능 안내 문구를 보인다", () => {
+    renderWithUser(null);
 
-  test("renders loading message when user is null", () => {
-    render(
-      <AuthContext.Provider value={{ user: null }}>
-        <HomePage />
-      </AuthContext.Provider>
-    );
-    const loadingMessage = screen.getByText(/Loading.../i);
-    expect(loadingMessage).toBeInTheDocument();
+    expect(
+      screen.getByText("Explore our features to optimize your markdown documents!")
+    ).toBeInTheDocument();
   });
 });

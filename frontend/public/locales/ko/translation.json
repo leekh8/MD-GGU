@@ -99,5 +99,10 @@
   "updateDocument": "문서 업데이트",
   "sortNewest": "최신순",
   "sortOldest": "오래된순",
-  "sortName": "이름순"
+  "sortName": "이름순",
+  "searchDocuments": "제목, 내용 검색",
+  "noSearchResults": "검색 결과가 없습니다.",
+  "currentPassword": "현재 비밀번호",
+  "currentPasswordRequired": "비밀번호를 바꾸려면 현재 비밀번호를 입력하세요.",
+  "tooManyLoginAttempts": "로그인 실패가 많아 잠시 막혔습니다. 잠시 뒤 다시 시도하세요."
 }

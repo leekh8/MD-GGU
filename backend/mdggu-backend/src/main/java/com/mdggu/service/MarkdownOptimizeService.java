@@ -16,13 +16,21 @@ import java.util.stream.Collectors;
 @Service
 public class MarkdownOptimizeService {
 
+    // 🛑 링크 글자와 주소 길이에 상한을 둔다. 전에는 `.*?`, `[^]]+` 처럼 끝이 없어서
+    //    "[" 가 수만 개 이어진 입력에서 시작 위치마다 끝까지 훑었다(입력 길이의 제곱).
+    //    비로그인으로 부를 수 있는 길이라 CPU 를 묶어 두는 요청이 된다.
+    static final int MAX_LINK_TEXT = 500;
+    static final int MAX_LINK_URL = 2000;
+
     // 마크다운 문법 제거 패턴
     private static final Pattern MD_SYNTAX = Pattern.compile(
-            "(#{1,6}\\s)|([*_]{1,3})|(`{1,3}[^`]*`{1,3})|(\\[.*?]\\(.*?\\))|(^>\\s)", Pattern.MULTILINE);
+            "(#{1,6}\\s)|([*_]{1,3})|(`{1,3}[^`]*`{1,3})"
+                    + "|(\\[[^\\]\\n]{0," + MAX_LINK_TEXT + "}]\\([^)\\n]{0," + MAX_LINK_URL + "}\\))"
+                    + "|(^>\\s)", Pattern.MULTILINE);
 
     // URL 추출 패턴
     private static final Pattern URL_PATTERN = Pattern.compile(
-            "\\[([^]]+)]\\((https?://[^)]+)\\)");
+            "\\[([^\\]\\n]{1," + MAX_LINK_TEXT + "})]\\((https?://[^)\\s]{1," + MAX_LINK_URL + "})\\)");
 
     // 키워드 → 이모지 매핑
     private static final Map<String, String> EMOJI_MAP = new LinkedHashMap<>() {{
@@ -42,6 +50,12 @@ public class MarkdownOptimizeService {
         put("완료|done|success|성공", "✅");
         put("경고|warning|주의", "⚠️");
     }};
+
+    // 키워드 패턴은 한 번만 컴파일한다(전에는 요청마다 15개를 새로 컴파일했다)
+    private static final Map<Pattern, String> EMOJI_PATTERNS = new LinkedHashMap<>();
+    static {
+        EMOJI_MAP.forEach((regex, emoji) -> EMOJI_PATTERNS.put(Pattern.compile(regex), emoji));
+    }
 
     // ── 공개 API ──────────────────────────────────────────────────────────────
 
@@ -101,9 +115,8 @@ public class MarkdownOptimizeService {
         String lower = markdown.toLowerCase();
         List<String> result = new ArrayList<>();
 
-        for (Map.Entry<String, String> entry : EMOJI_MAP.entrySet()) {
-            Pattern p = Pattern.compile(entry.getKey());
-            if (p.matcher(lower).find()) {
+        for (Map.Entry<Pattern, String> entry : EMOJI_PATTERNS.entrySet()) {
+            if (entry.getKey().matcher(lower).find()) {
                 result.add(entry.getValue());
             }
             if (result.size() >= 5) break;
@@ -139,10 +152,13 @@ public class MarkdownOptimizeService {
                 .split("\\s+");
     }
 
+    // 🛑 전에는 "이" 가 두 번 들어 있었다. Set.of 는 중복을 받지 않고 IllegalArgumentException
+    //    을 던진다. 그것이 클래스 초기화에서 나서 이 서비스 빈을 만들 수 없었고, 그러면
+    //    앱 컨텍스트가 뜨지 않는다. CI 통합 테스트가 처음 컨텍스트를 띄우면서 드러났다.
     private static final Set<String> STOPWORDS = Set.of(
             "the", "a", "an", "is", "are", "was", "were", "and", "or", "but",
             "in", "on", "at", "to", "for", "of", "with", "this", "that",
-            "이", "그", "저", "을", "를", "이", "가", "은", "는", "에", "의", "와", "과"
+            "이", "그", "저", "을", "를", "가", "은", "는", "에", "의", "와", "과"
     );
 
     private Map<String, Integer> computeTermFrequency(String text) {

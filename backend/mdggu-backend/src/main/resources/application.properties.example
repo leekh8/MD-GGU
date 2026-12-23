@@ -8,9 +8,22 @@ SPRING_DATASOURCE_PASSWORD=your_password
 # ── JWT ──────────────────────────────────────────────────────────────────────
 # 256bit 이상 랜덤 문자열 권장 (예: openssl rand -base64 64)
 jwt.secret=your-very-long-secret-key-at-least-256-bits
-jwt.access-token-expiration=1800000    # 30분 (ms)
-jwt.refresh-token-expiration=604800000 # 7일 (ms)
+# 단위는 밀리초. 범위를 벗어나면(초로 적는 등) 기동에서 멈춘다
+# Access 는 60000 ~ 86400000, Refresh 는 Access 이상 7776000000(90일) 이하
+jwt.access-token-expiration=1800000
+jwt.refresh-token-expiration=604800000
 
 # ── CORS 허용 주소 ────────────────────────────────────────────────────────────
+# frontend.url 은 쉼표로 여러 개를 적을 수 있다
 frontend.url=http://localhost:5173
 python.url=http://localhost:5000
+
+# ── 아래는 선택 값이다. 적지 않으면 오른쪽 기본값을 쓴다 ─────────────────────────
+# Refresh 토큰 쿠키. 프론트와 백엔드가 다른 사이트면 None(기본), 같은 사이트면 Lax 로 좁힐 수 있다
+# auth.cookie.same-site=None
+# auth.cookie.secure=true
+# 같은 이메일로 연달아 틀릴 수 있는 횟수와 막는 시간
+# auth.login.max-failures=5
+# auth.login.lock-duration=15m
+# 요청 본문 상한(바이트)
+# app.max-request-bytes=2097152

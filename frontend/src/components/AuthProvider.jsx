@@ -50,16 +50,21 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     try {
-      const { accessToken, csrfToken } = await apiLogin(email, password);
+      const { accessToken } = await apiLogin(email, password);
       localStorage.setItem("accessToken", accessToken);
-      if (csrfToken) localStorage.setItem("csrfToken", csrfToken);
+      localStorage.removeItem("csrfToken"); // 예전 판이 남긴 값
 
       const userData = await getUser();
       setUser(userData);
       setAuthMessage({ status: "success", message: "loginSuccessful" });
       return userData; // 호출부에서 role 기반 리다이렉트에 사용 (setUser는 비동기라 auth.user는 아직 stale)
     } catch (error) {
-      setAuthMessage({ status: "error", message: "incorrectEmailOrPassword" });
+      // 같은 이메일로 연달아 틀리면 서버가 429 와 retryAfterSeconds 를 준다
+      const throttled = Boolean(error?.data?.retryAfterSeconds);
+      setAuthMessage({
+        status: "error",
+        message: throttled ? "tooManyLoginAttempts" : "incorrectEmailOrPassword",
+      });
       throw error;
     }
   };

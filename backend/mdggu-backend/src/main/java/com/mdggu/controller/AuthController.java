@@ -1,273 +1,200 @@
 // 사용자 인증 관련 API 엔드포인트
 package com.mdggu.controller;
 
+import com.mdggu.config.RefreshTokenCookie;
 import com.mdggu.config.TokenProvider;
-import com.mdggu.model.User;
+import com.mdggu.controller.dto.DeleteAccountRequest;
+import com.mdggu.controller.dto.LoginRequest;
+import com.mdggu.controller.dto.RegisterRequest;
+import com.mdggu.controller.dto.UpdateProfileRequest;
+import com.mdggu.controller.dto.UserResponse;
+import com.mdggu.security.LoginAttemptService;
+import com.mdggu.security.TooManyAttemptsException;
 import com.mdggu.service.CustomUserDetailsService;
 import com.mdggu.service.UserService;
-import jakarta.servlet.http.Cookie;
-// 🛑 이 한 줄이 빠져 있어서 **2년간 컴파일이 안 됐다** (2026-11-11 확인).
-//    66행의 refreshToken(HttpServletRequest request, ...) 가 "cannot find
-//    symbol: class HttpServletRequest" 로 죽었다. 바로 아래 Response 는
-//    import 돼 있는데 Request 만 빠진 것이라, 코드를 읽으면 멀쩡해 보인다.
-//    Render 의 MDGGU-back 이 Failed deploy 였던 **첫 번째** 벽이다.
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.time.Duration;
+import java.util.Optional;
 
-@Tag(name = "Auth", description = "회원가입 · 로그인 · 토큰 갱신 · 내 정보 관리")
+@Tag(name = "Auth", description = "회원가입, 로그인, 토큰 갱신, 내 정보 관리")
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
     private static final Logger log = LoggerFactory.getLogger(AuthController.class);
-    private final CustomUserDetailsService userDetailsService;
-    private UserService userService; // 필드 선언
-    private TokenProvider tokenProvider; // 필드 선언, 이름 수정
-    private AuthenticationManager authenticationManager; // 필드 선언
-    private MessageSource messageSource; // 필드 선언
 
-    @Autowired
+    private final CustomUserDetailsService userDetailsService;
+    private final UserService userService;
+    private final TokenProvider tokenProvider;
+    private final AuthenticationManager authenticationManager;
+    private final MessageSource messageSource;
+    private final LoginAttemptService loginAttempts;
+    private final RefreshTokenCookie refreshCookie;
+
     public AuthController(UserService userService, TokenProvider tokenProvider,
                           AuthenticationManager authenticationManager, MessageSource messageSource,
-                          CustomUserDetailsService userDetailsService) {
+                          CustomUserDetailsService userDetailsService, LoginAttemptService loginAttempts,
+                          RefreshTokenCookie refreshCookie) {
         this.userDetailsService = userDetailsService;
-        this.userService = userService; // userService 초기화
-        this.tokenProvider = tokenProvider; // TokenProvider 초기화
-        this.authenticationManager = authenticationManager; // authenticationManager 초기화
-        this.messageSource = messageSource; // messageSource 초기화
-    }
-
-    // 유효한 이메일 형식인지 검사하는 메서드
-    private boolean isValidEmail(String email) {
-        // 정규 표현식을 사용하여 이메일 형식 검증
-        String emailRegex = "^[A-Za-z0-9+_.-]+@(.+)$";
-        Pattern pattern = Pattern.compile(emailRegex);
-        Matcher matcher = pattern.matcher(email);
-        return matcher.matches();
+        this.userService = userService;
+        this.tokenProvider = tokenProvider;
+        this.authenticationManager = authenticationManager;
+        this.messageSource = messageSource;
+        this.loginAttempts = loginAttempts;
+        this.refreshCookie = refreshCookie;
     }
 
     @Operation(summary = "Access Token 갱신", description = "HttpOnly 쿠키의 refreshToken으로 새 accessToken 발급")
     @PostMapping("/refresh")
-    public ResponseEntity<?> refreshToken(HttpServletRequest request, HttpServletResponse response) {
-        log.info("Refresh token request received");
-
-        // 쿠키에서 Refresh Token 가져오기
-        String refreshToken = tokenProvider.resolveToken(request, "refreshToken");
-
-        // Refresh Token 검증
-        if (refreshToken != null && tokenProvider.validateToken(refreshToken)) {
-            log.info("Valid refresh token, issuing new access token");
-
-            // 새로운 Access Token, CSRF Token 생성
-            Authentication auth = tokenProvider.getAuthentication(refreshToken);
-            UserDetails userDetails = (UserDetails) auth.getPrincipal(); // UserDetails 타입으로 캐스팅
-            String accessToken = tokenProvider.generateAccessToken(userDetails); // 캐스팅된 객체 전달
-            String csrfToken = tokenProvider.generateCsrfToken(auth);
-
-            // 응답 헤더에 Access Token, CSRF Token 포함
-            response.setHeader("Authorization", "Bearer " + accessToken);
-            response.setHeader("X-CSRF-TOKEN", csrfToken);
-
-            // 응답 본문에 Access Token, CSRF Token 포함
-            LoginResponse loginResponse = new LoginResponse(accessToken, refreshToken, csrfToken);
-            log.info("New access token and CSRF token generated"); // 로그 추가
-            return ResponseEntity.ok(new ApiResponse<>(true, "Access token refreshed successfully!", loginResponse));
-        } else {
-            log.warn("Invalid refresh token provided"); // 로그 추가
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(false, "Invalid refresh token"));
+    public ResponseEntity<ApiResponse<LoginResponse>> refreshToken(HttpServletRequest request, HttpServletResponse response) {
+        String refreshToken = tokenProvider.resolveToken(request, RefreshTokenCookie.NAME);
+        Optional<TokenProvider.TokenClaims> claims = tokenProvider.getValidClaims(refreshToken, TokenProvider.REFRESH);
+        if (claims.isEmpty()) {
+            return unauthorized(response, "Invalid refresh token");
         }
+        UserDetails userDetails;
+        try {
+            userDetails = userDetailsService.loadUserByUsername(claims.get().subject());
+        } catch (UsernameNotFoundException e) {
+            return unauthorized(response, "Invalid refresh token");
+        }
+        // 탈퇴 뒤 같은 이메일로 다시 가입한 계정, 비밀번호를 바꾼 계정에는 예전 토큰이 안 통한다
+        if (!tokenProvider.matchesUser(claims.get(), userDetails)) {
+            return unauthorized(response, "Invalid refresh token");
+        }
+        String accessToken = tokenProvider.generateAccessToken(userDetails);
+        return ResponseEntity.ok(new ApiResponse<>(true, "Access token refreshed successfully!",
+                new LoginResponse(accessToken)));
     }
 
-    @Operation(summary = "회원가입", description = "이메일·비밀번호로 신규 계정 생성")
+    private ResponseEntity<ApiResponse<LoginResponse>> unauthorized(HttpServletResponse response, String message) {
+        clearRefreshCookie(response);
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(false, message));
+    }
+
+    @Operation(summary = "회원가입", description = "이메일, 비밀번호로 신규 계정 생성")
     @PostMapping("/register")
-    public ResponseEntity<ApiResponse<Void>> registerUser(@RequestBody User user) {
-        // 이메일 형식 검증
-        if (!isValidEmail(user.getEmail())) {
-            return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Invalid email format"));
+    public ResponseEntity<ApiResponse<Void>> registerUser(@Valid @RequestBody RegisterRequest request) {
+        if (userService.checkIfUserExist(request.email())) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Email is already taken!"));
         }
-        // 비밀번호 길이 검증
-        if (user.getPassword().length() < 8) {
-            return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Password must be at least 8 characters long"));
+        if (UserService.exceedsBcryptLimit(request.password())) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Password must be at most 72 bytes"));
         }
+        userService.registerNewUser(request.email(), request.password());
+        return ResponseEntity.ok(new ApiResponse<>(true, "User registered successfully!"));
+    }
+
+    @Operation(summary = "로그인", description = "성공 시 accessToken(body) + refreshToken(HttpOnly 쿠키) 발급. "
+            + "같은 이메일로 연달아 틀리면 잠시 429 로 막는다")
+    @PostMapping("/login")
+    public ResponseEntity<ApiResponse<?>> loginUser(@Valid @RequestBody LoginRequest request,
+                                                    HttpServletResponse response) {
+        // 비밀번호를 확인하기 전에 시도를 센다. 동시에 보낸 요청도 하나씩 센다
+        Optional<Duration> blocked = loginAttempts.tryAcquire(request.email());
+        if (blocked.isPresent()) {
+            throw new TooManyAttemptsException(blocked.get());
+        }
+
+        // BCrypt 는 72바이트 넘는 비밀번호를 받지 않는다(Spring Security 가 예외를 낸다).
+        // 인증으로 넘기지 않고 실패로 둔다. 시도는 위에서 이미 셌다
+        if (UserService.exceedsBcryptLimit(request.password())) {
+            return invalidCredentials();
+        }
+
         try {
-            if (userService.checkIfUserExist(user.getEmail())) {
+            Authentication authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(request.email(), request.password()));
+            loginAttempts.recordSuccess(request.email());
 
-                log.warn("Attempt to register with already taken email: {}", user.getEmail());
+            UserDetails userDetails = authentication.getPrincipal() instanceof UserDetails ud
+                    ? ud
+                    : userDetailsService.loadUserByUsername(authentication.getName());
 
-                return ResponseEntity.badRequest().body(new ApiResponse<>(false, "Email is already taken!"));
-            }
-            userService.registerNewUser(user.getEmail(), user.getPassword());
+            String accessToken = tokenProvider.generateAccessToken(userDetails);
+            String refreshToken = tokenProvider.generateRefreshToken(userDetails);
+            ResponseCookie cookie = refreshCookie.issue(refreshToken, tokenProvider.getRefreshTokenLifetime());
+            response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
 
-            log.info("User registered successfully: {}", user.getEmail());
-
-            return ResponseEntity.ok(new ApiResponse<>(true, "User registered successfully!"));
-        } catch (Exception e) {
-
-            log.error("Error occurred during registration for email: {}", user.getEmail(), e);
-
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ApiResponse<>(false, "An error occurred during registration: " + e.getMessage()));
+            return ResponseEntity.ok(new ApiResponse<>(true, "User logged in successfully!",
+                    new LoginResponse(accessToken)));
+        } catch (InternalAuthenticationServiceException e) {
+            // DB 오류 같은 서버 쪽 문제. 비밀번호 실패로 세지 않는다
+            throw e;
+        } catch (DisabledException | LockedException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(new ApiResponse<>(false, message("accountDisabled", "Account is disabled")));
+        } catch (AuthenticationException e) {
+            log.info("Login failed");
+            return invalidCredentials();
         }
     }
 
-    @Operation(summary = "로그인", description = "성공 시 accessToken(body) + refreshToken(HttpOnly 쿠키) 발급")
-    @PostMapping("/login")
-    public ResponseEntity<?> loginUser(@RequestBody User user, HttpServletResponse response) { // HttpServletResponse 추가
-        try {
-            log.info("Login attempt for user: {}", user.getEmail());
+    private ResponseEntity<ApiResponse<?>> invalidCredentials() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(new ApiResponse<>(false, message("invalidEmailOrPassword", "Invalid email or password")));
+    }
 
-            // 사용자가 입력한 이메일과 비밀번호로 인증 토큰 생성
-            Authentication authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(user.getEmail(), user.getPassword()) // email을 username으로 전달
-            );
-
-            // 인증이 성공적으로 이루어지면, SecurityContextHolder에 인증 정보 저장
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-
-            // 로그인된 사용자 정보 가져오기
-            User loggedInUser = userService.getCurrentUser();
-
-            // UserDetails 가져오기
-            UserDetails userDetails = userDetailsService.loadUserByUsername(user.getEmail()); // email로 조회
-
-            // JWT 토큰 생성 (Access Token)
-            String accessToken = tokenProvider.generateAccessToken(userDetails);
-
-            // Refresh Token 생성
-            String refreshToken = tokenProvider.generateRefreshToken(userDetails);
-
-            // CSRF Token 생성
-            String csrfToken = tokenProvider.generateCsrfToken(authentication);
-
-            // HttpOnly 쿠키에 Refresh Token 저장
-            Cookie refreshTokenCookie = new Cookie("refreshToken", refreshToken);
-            refreshTokenCookie.setHttpOnly(true); // HttpOnly 속성 설정
-            refreshTokenCookie.setPath("/"); // 쿠키 경로 설정
-            // 만료 시간 설정 (선택 사항)
-            refreshTokenCookie.setMaxAge(60 * 60 * 24 * 7); // 7일 동안 유효한 쿠키
-            // 응답에 쿠키 추가
-            response.addCookie(refreshTokenCookie);
-
-            // 응답 헤더에 Access Token, CSRF Token 포함
-            response.setHeader("Authorization", "Bearer " + accessToken);
-            response.setHeader("X-CSRF-TOKEN", csrfToken);
-
-            // 응답 본문에 Access Token, Refresh Token, CSRF Token 포함
-            LoginResponse loginResponse = new LoginResponse(accessToken, refreshToken, csrfToken); // 새로운 응답 객체 생성
-            return ResponseEntity.ok(new ApiResponse<>(true, "User logged in successfully!", loginResponse));
-        } catch (BadCredentialsException e) {
-            SecurityContextHolder.clearContext(); // 로그인 실패 시, SecurityContextHolder 초기화
-            log.error("Invalid credentials for user: {}", user.getEmail());
-            String message = messageSource.getMessage("invalidEmailOrPassword", null, LocaleContextHolder.getLocale());
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(new ApiResponse<>(false, message));
-        } catch (DisabledException e) {
-            log.error("Account disabled for user: {}", user.getEmail());
-            String message = messageSource.getMessage("accountDisabled", null, LocaleContextHolder.getLocale());
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(new ApiResponse<>(false, message));
-        } catch (Exception e) {
-            log.error("Error during login for user: {}", user.getEmail(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ApiResponse<>(false, messageSource.getMessage("serverOrNetworkError", null, LocaleContextHolder.getLocale())));
-        }
+    /** 메시지 파일이 없을 때도 기본 문장을 돌려준다(전에는 그 자리에서 예외가 나 500 이 됐다) */
+    private String message(String code, String defaultMessage) {
+        return messageSource.getMessage(code, null, defaultMessage, LocaleContextHolder.getLocale());
     }
 
     @Operation(summary = "로그아웃", description = "refreshToken 쿠키 만료 처리")
     @PostMapping("/logout")
-    public ResponseEntity<ApiResponse<Void>> logoutUser(HttpServletResponse response) { // HttpServletResponse 추가
-        // 로그아웃 로직
-        SecurityContextHolder.clearContext();
-
-        // 쿠키 제거
-        Cookie refreshTokenCookie = new Cookie("refreshToken", null);
-        refreshTokenCookie.setHttpOnly(true);
-        refreshTokenCookie.setPath("/");
-        refreshTokenCookie.setMaxAge(0); // 쿠키 만료
-        response.addCookie(refreshTokenCookie);
-
-        Cookie csrfTokenCookie = new Cookie("csrfToken", null);
-        csrfTokenCookie.setHttpOnly(true);
-        csrfTokenCookie.setPath("/");
-        csrfTokenCookie.setMaxAge(0); // 쿠키 만료
-        response.addCookie(csrfTokenCookie);
-
-        log.info("User logged out successfully");
-
+    public ResponseEntity<ApiResponse<Void>> logoutUser(HttpServletResponse response) {
+        clearRefreshCookie(response);
         return ResponseEntity.ok(new ApiResponse<>(true, "User logged out successfully!"));
     }
 
+    private void clearRefreshCookie(HttpServletResponse response) {
+        for (ResponseCookie c : refreshCookie.clear()) {
+            response.addHeader(HttpHeaders.SET_COOKIE, c.toString());
+        }
+    }
+
+    @Operation(summary = "내 정보")
     @GetMapping("/me")
-    public ResponseEntity<ApiResponse<User>> getMyInfo() {
-        try {
-            User user = userService.getCurrentUser();
-            if (user == null) {
-                log.warn("User is not logged in");
-                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                        .body(new ApiResponse<>(false, "User is not logged in"));
-            }
-            return ResponseEntity.ok(new ApiResponse<>(true, "User info fetched successfully", user));
-        } catch (Exception e) {
-            log.error("Failed to fetch user info", e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ApiResponse<>(false, "Failed to fetch user info"));
-        }
+    public ResponseEntity<ApiResponse<UserResponse>> getMyInfo() {
+        return ResponseEntity.ok(new ApiResponse<>(true, "User info fetched successfully",
+                UserResponse.from(userService.getCurrentUser())));
     }
 
+    @Operation(summary = "내 정보 수정", description = "닉네임, 비밀번호 변경. 비밀번호를 바꿀 때는 currentPassword 필수. 이메일은 못 바꾼다")
     @PutMapping("/me")
-    @PreAuthorize("hasRole('USER')") // USER 역할을 가진 사용자만 접근 가능
-    public ResponseEntity<ApiResponse<Void>> updateMyInfo(@RequestBody User updatedUser) {
-        // 사용자 정보 수정 로직
-        try {
-            userService.updateCurrentUser(updatedUser);
-            log.info("User info updated successfully for email: {}", updatedUser.getEmail());
-            return ResponseEntity.ok(new ApiResponse<>(true, "User info updated successfully!"));
-        } catch (Exception e) {
-            log.error("Failed to update user info", e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ApiResponse<>(false, "Failed to update user info"));
-        }
+    public ResponseEntity<ApiResponse<UserResponse>> updateMyInfo(@Valid @RequestBody UpdateProfileRequest request) {
+        UserResponse updated = UserResponse.from(userService.updateCurrentUser(request));
+        return ResponseEntity.ok(new ApiResponse<>(true, "User info updated successfully!", updated));
     }
 
+    @Operation(summary = "회원 탈퇴", description = "currentPassword 확인 후 계정과 문서를 지운다")
     @DeleteMapping("/me")
-    public ResponseEntity<ApiResponse<Void>> deleteMyAccount() {
-        // 회원 탈퇴 로직
-        try {
-            userService.deleteCurrentUser();
-            log.info("User account deleted successfully");
-            return ResponseEntity.ok(new ApiResponse<>(true, "User deleted successfully!"));
-        } catch (Exception e) {
-            log.error("Failed to delete user account", e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ApiResponse<>(false, "Failed to delete user account"));
-        }
-    }
-
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiResponse<Void>> handleGenericException(Exception ex) {
-        log.error("Unhandled exception in AuthController", ex);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(new ApiResponse<>(false, "An unexpected error occurred."));
+    public ResponseEntity<ApiResponse<Void>> deleteMyAccount(@Valid @RequestBody DeleteAccountRequest request,
+                                                             HttpServletResponse response) {
+        userService.deleteCurrentUser(request.currentPassword());
+        clearRefreshCookie(response);
+        return ResponseEntity.ok(new ApiResponse<>(true, "User deleted successfully!"));
     }
 }

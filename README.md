@@ -6,6 +6,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring_Boot-3-6DB33F?logo=springboot)](https://spring.io/projects/spring-boot)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql)](https://www.postgresql.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker)](https://www.docker.com)
+[![CI](https://github.com/leekh8/MD-GGU/actions/workflows/ci.yml/badge.svg)](https://github.com/leekh8/MD-GGU/actions/workflows/ci.yml)
 
 ---
 
@@ -15,9 +16,9 @@
 |------|------|
 | **마크다운 에디터** | 실시간 미리보기, WYSIWYG 툴바, 단축키(Ctrl+B/I/K…), 자동 저장(툴바·붙여넣기 편집 포함), KaTeX 수식($…$), 단어·글자 수 |
 | **규칙 기반 최적화** | TF 기반 추출 요약 · 키워드→이모지 추천 · 참고링크 추출 (비로그인 사용 가능) |
-| **문서 관리** | 작성한 문서 저장·수정·삭제, 최신순/이름순 정렬 |
+| **문서 관리** | 작성한 문서 저장, 수정, 삭제. 최신순, 오래된순, 이름순 정렬. 제목과 본문 검색 |
 | **에디터 연동** | 문서 상세에서 에디터로 불러와 수정 후 업데이트 |
-| **JWT 인증** | Access Token(localStorage) + Refresh Token(HttpOnly Cookie), 자동 갱신 |
+| **JWT 인증** | Access Token(localStorage) + Refresh Token(HttpOnly Cookie), 자동 갱신, 로그인 실패 제한 |
 | **다국어** | 한국어 / English 전환 (i18next) |
 | **다크모드** | 시스템 설정 독립 토글, localStorage 유지 |
 | **닉네임 생성** | Python Flask 서비스 — Markov Chain 방식 (Deep Learning 모델은 실험적, 토크나이저 미포함) |
@@ -35,7 +36,7 @@
 - Heroicons
 
 ### Backend (Spring Boot)
-- **Spring Boot 3** · Spring Security (Stateless JWT)
+- **Spring Boot 3.5**, Spring Security (Stateless JWT)
 - **PostgreSQL** (JPA / Hibernate)
 - springdoc-openapi (Swagger UI: `/swagger-ui/index.html`)
 - JWT (Access 30분 + Refresh 7일)
@@ -134,8 +135,23 @@ python app.py      # http://localhost:5000
 | `application.properties` | `jwt.secret` | JWT 서명 키 (256bit 이상) |
 | `application.properties` | `jwt.access-token-expiration` | Access Token 만료(ms) |
 | `application.properties` | `jwt.refresh-token-expiration` | Refresh Token 만료(ms) |
-| `application.properties` | `frontend.url` | CORS 허용 프론트엔드 URL |
+| `application.properties` | `frontend.url` | CORS 허용 프론트엔드 URL (쉼표로 여러 개) |
 | `application.properties` | `python.url` | CORS 허용 Python 서비스 URL |
+| `application.properties` | `auth.cookie.same-site` | 선택. Refresh 쿠키 SameSite. 기본 `None` |
+| `application.properties` | `auth.cookie.secure` | 선택. Refresh 쿠키 Secure. 기본 `true` |
+| `application.properties` | `auth.login.max-failures` | 선택. 같은 이메일 연속 실패 허용 횟수. 기본 `5` |
+| `application.properties` | `auth.login.lock-duration` | 선택. 그 뒤 막는 시간. 기본 `15m` |
+| `application.properties` | `app.max-request-bytes` | 선택. 요청 본문 상한(바이트). 기본 `2097152` |
+| python-service | `ALLOWED_ORIGINS` | 선택. 브라우저 호출을 받을 출처(쉼표 구분). 비우면 CORS 헤더를 안 준다 |
+
+환경변수로 줄 때는 점과 하이픈을 밑줄로 바꾸고 대문자로 적는다(Spring 의 relaxed binding).
+예: `jwt.secret` 은 `JWT_SECRET`, `auth.cookie.same-site` 는 `AUTH_COOKIE_SAMESITE`.
+
+🛑 `jwt.access-token-expiration`, `jwt.refresh-token-expiration` 은 **밀리초**다.
+전에는 코드가 이 값에 1000 을 한 번 더 곱해서 Access 30분이 약 20일, Refresh 7일이
+약 19년짜리로 나갔다. 지금은 적힌 그대로 쓰고, 범위를 벗어나면 기동에서 멈춘다
+(Access 1분 ~ 1일, Refresh 는 Access 이상 90일 이하). 초 단위로 적어 둔 값(1800 등)이
+있으면 이 검사에 걸린다. `jwt.secret` 이 32바이트보다 짧거나 예시 값 그대로여도 멈춘다.
 
 ---
 
@@ -247,6 +263,48 @@ body 가 다른 글꼴로 갈린다.**
 
 ---
 
+## 보안
+
+| 항목 | 지금 동작 |
+|---|---|
+| 비밀번호 저장 | BCrypt. 72바이트를 넘는 비밀번호는 받지 않는다(BCrypt 가 뒤를 잘라서 다른 비밀번호가 같은 해시가 된다) |
+| 토큰 | Access 는 `Authorization: Bearer` 헤더로만 받는다. 토큰에 `typ`(access, refresh), 계정 id, 토큰 판을 넣고 검증 때 DB 의 지금 계정과 맞춰 본다. 그래서 탈퇴한 계정, 같은 이메일로 다시 가입한 계정, 비밀번호를 바꾼 계정에는 예전 토큰이 통하지 않는다. 권한도 매 요청 DB 에서 읽는다 |
+| Refresh 쿠키 | HttpOnly, Secure, SameSite=None, Path=/api/v1/auth. 응답 본문에는 싣지 않는다 |
+| 비밀번호 시도 제한 | 같은 이메일로 5번 시도해 맞히지 못하면 첫 시도부터 15분 동안 429 와 `Retry-After`. 비밀번호를 확인하기 전에 세므로 동시에 보낸 요청도 한도를 넘지 못한다. 로그인한 뒤의 현재 비밀번호 확인(비밀번호 변경, 탈퇴)도 같은 한도를 쓴다. 메모리에 두므로 인스턴스마다 따로 세고 재시작하면 지워진다. 남이 내 이메일로 일부러 틀리면 나도 15분 막힌다 |
+| 문서 권한 | 조회, 수정, 삭제, 최적화 저장 전부 소유자 조건을 쿼리에 넣는다. 남의 문서는 404. 요청 본문의 `id`, `username` 은 받지 않는다 |
+| 내 정보 | 응답에 비밀번호 해시를 싣지 않는다. 비밀번호 변경과 탈퇴는 현재 비밀번호를 같이 받는다. 비밀번호를 바꾸면 모든 기기에서 다시 로그인해야 한다. 이메일은 문서 소유자 값이라 바꾸지 않는다 |
+| 입력 | 제목 255자, 본문 50만 자, 비로그인 최적화 10만 자, 요청 본문 2MB 상한. 최적화 정규식은 링크 길이에 상한을 둬서 입력 길이의 제곱으로 도는 일이 없다 |
+| 오류 응답 | 예외 메시지와 스택을 싣지 않는다. 형식 오류는 400, 인증 없음은 401, 권한 없음은 403 |
+| 마크다운 렌더링 | react-markdown 으로 렌더링하고 raw HTML 을 켜지 않는다(`rehype-raw` 미사용). `javascript:` 링크는 react-markdown 기본 URL 변환이 지운다 |
+| 프론트 응답 헤더 | `frame-ancestors 'none'` CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`. 스크립트 출처는 아직 묶지 않았다(광고 스크립트와 빌드 시점 API 주소 때문) |
+
+### Render 에서 확인할 것
+
+- 프론트와 백엔드가 서로 다른 `onrender.com` 하위 도메인이면 브라우저가 cross-site 로 본다
+  (`onrender.com` 은 Public Suffix List 에 있다). 그래서 Refresh 쿠키 기본값을
+  `SameSite=None; Secure` 로 두었다. 둘을 같은 사이트(사용자 도메인 하나 아래)로 옮기면
+  `AUTH_COOKIE_SAMESITE=Lax` 로 좁힐 수 있다. Safari 는 cross-site 쿠키를 막아서 지금 구성에서는
+  토큰 갱신이 안 되고 30분마다 다시 로그인해야 한다.
+- 이 판을 배포하면 예전 토큰(`typ` 없음)은 받지 않는다. 사용자는 한 번 다시 로그인한다.
+
+## 테스트와 CI
+
+`.github/workflows/ci.yml` 이 PR 마다 돈다.
+
+| 작업 | 내용 |
+|---|---|
+| backend | `./gradlew test bootJar`. 단위 테스트와, 메모리 DB(H2)로 전체 컨텍스트를 띄워 문서 권한, 토큰 종류, 로그인 제한을 끝까지 따라가는 통합 테스트 |
+| backend-image | 백엔드 Dockerfile 빌드 |
+| frontend | `vitest run`, 그리고 Dockerfile 빌드(vite build + `nginx -t`) |
+| python | `python -m unittest test_app` |
+
+로컬 백엔드 테스트:
+
+```bash
+cd backend/mdggu-backend
+./gradlew test
+```
+
 ## API 문서
 
 서버 실행 후 Swagger UI에서 전체 API 확인 가능:
@@ -262,13 +320,19 @@ http://localhost:8080/swagger-ui/index.html
 | POST | `/api/v1/auth/register` | ❌ | 회원가입 |
 | POST | `/api/v1/auth/login` | ❌ | 로그인 |
 | POST | `/api/v1/auth/refresh` | ❌ | 토큰 갱신 |
+| POST | `/api/v1/auth/logout` | ❌ | 로그아웃 (Refresh 쿠키 삭제) |
 | GET | `/api/v1/auth/me` | ✅ | 내 정보 |
+| PUT | `/api/v1/auth/me` | ✅ | 닉네임, 비밀번호 변경 (`username`, `newPassword`, `currentPassword`) |
+| DELETE | `/api/v1/auth/me` | ✅ | 탈퇴 (`currentPassword`), 문서도 삭제 |
+| GET | `/api/v1/documents/{id}` | ✅ | 문서 조회 |
 | GET | `/api/v1/documents` | ✅ | 문서 목록 |
 | POST | `/api/v1/documents` | ✅ | 문서 생성 |
 | PUT | `/api/v1/documents/{id}` | ✅ | 문서 수정 |
 | DELETE | `/api/v1/documents/{id}` | ✅ | 문서 삭제 |
 | POST | `/api/v1/optimize` | ❌ | 마크다운 최적화 |
 | POST | `/api/v1/optimize/{id}` | ✅ | 문서 최적화 후 저장 |
+| GET | `/health` | ❌ | 살아 있나 |
+| GET | `/status` | ADMIN | 서버, DB 연결 상태 |
 
 ---
 

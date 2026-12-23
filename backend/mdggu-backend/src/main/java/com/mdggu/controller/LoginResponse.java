@@ -1,26 +1,10 @@
 package com.mdggu.controller;
 
-public class LoginResponse {
-    private String accessToken;
-    private String refreshToken;
-    private String csrfToken;
-
-    public LoginResponse(String accessToken, String refreshToken, String csrfToken) {
-        this.accessToken = accessToken;
-        this.refreshToken = refreshToken;
-        this.csrfToken = csrfToken;
-    }
-
-    // getter 메서드
-    public String getAccessToken() {
-        return accessToken;
-    }
-
-    public String getRefreshToken() {
-        return refreshToken;
-    }
-
-    public String getCsrfToken() {
-        return csrfToken;
-    }
+/**
+ * 로그인, 토큰 갱신 응답 본문.
+ *
+ * <p>Refresh 토큰은 HttpOnly 쿠키로만 준다. 전에는 본문에도 실어서 HttpOnly 로 숨긴 뜻이
+ * 없었다. 쓰이지 않던 csrfToken 도 뺐다(프론트는 없으면 건너뛴다).
+ */
+public record LoginResponse(String accessToken) {
 }
