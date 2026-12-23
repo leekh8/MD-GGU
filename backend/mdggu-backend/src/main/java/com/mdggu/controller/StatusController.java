@@ -1,42 +1,50 @@
-// HealthCheckController.java
 package com.mdggu.controller;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.HashMap;
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.util.LinkedHashMap;
 import java.util.Map;
-
 
 @RestController
 public class StatusController {
 
+    private static final Logger log = LoggerFactory.getLogger(StatusController.class);
 
+    private final DataSource dataSource;
+
+    public StatusController(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    /** 살아 있나. 인증 없이 부른다(Render 헬스 체크 자리) */
     @GetMapping("/health")
     public ResponseEntity<String> healthCheck() {
-        // 서버가 정상적으로 작동하면 "OK"를 반환
         return ResponseEntity.ok("OK");
     }
 
+    /**
+     * 관리자용 상태. 전에는 DB 상태를 "connected" 로 박아 두고 실제로 확인하지 않았다.
+     */
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> statusCheck() {
-        Map<String, Object> status = new HashMap<>();
+        Map<String, Object> status = new LinkedHashMap<>();
         status.put("server", "running");
         status.put("database", checkDatabaseConnection());
-        status.put("serviceA", checkServiceAStatus());
-
         return ResponseEntity.ok(status);
     }
 
     private String checkDatabaseConnection() {
-        // 데이터베이스 연결 상태를 확인하는 로직 (예: 쿼리 실행)
-        return "connected";
+        try (Connection connection = dataSource.getConnection()) {
+            return connection.isValid(2) ? "connected" : "unreachable";
+        } catch (Exception e) {
+            log.warn("Database check failed: {}", e.getClass().getSimpleName());
+            return "unreachable";
+        }
     }
-
-    private String checkServiceAStatus() {
-        // 다른 서비스 상태 확인 로직
-        return "available";
-    }
-
 }
