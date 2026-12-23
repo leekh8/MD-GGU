@@ -104,10 +104,19 @@ public class DocumentService {
                 break;
             }
             if (v != null) {
-                out.add(v.length() > MAX_ELEMENT_CHARS ? v.substring(0, MAX_ELEMENT_CHARS - 1) + "…" : v);
+                out.add(v.length() > MAX_ELEMENT_CHARS ? cut(v, MAX_ELEMENT_CHARS - 1) + "…" : v);
             }
         }
         return out;
+    }
+
+    /** 앞에서 n 글자(UTF-16 단위)를 자르되 이모지 같은 서로게이트 쌍을 반으로 가르지 않는다 */
+    static String cut(String s, int n) {
+        if (n >= s.length()) {
+            return s;
+        }
+        int end = n > 0 && Character.isHighSurrogate(s.charAt(n - 1)) ? n - 1 : n;
+        return s.substring(0, end);
     }
 
     /**
@@ -136,7 +145,7 @@ public class DocumentService {
             if (room < 4) {
                 continue;
             }
-            out.add(ref.substring(0, Math.min(sep, room)) + "… - " + url);
+            out.add(cut(ref, Math.min(sep, room)) + "… - " + url);
         }
         return out;
     }

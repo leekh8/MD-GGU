@@ -26,6 +26,15 @@ class DocumentServiceTest {
     }
 
     @Test
+    @DisplayName("자를 때 서로게이트 쌍(이모지)을 반으로 가르지 않는다")
+    void cutKeepsSurrogatePairs() {
+        String s = "ab\uD83D\uDE00cd"; // ab😀cd
+        assertThat(DocumentService.cut(s, 3)).isEqualTo("ab");
+        assertThat(DocumentService.cut(s, 4)).isEqualTo("ab\uD83D\uDE00");
+        assertThat(DocumentService.cut(s, 10)).isEqualTo(s);
+    }
+
+    @Test
     @DisplayName("이모지 칸은 길이와 개수 상한에 맞춘다")
     void fitColumnBoundsSizeAndCount() {
         List<String> many = new ArrayList<>();
