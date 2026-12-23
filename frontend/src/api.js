@@ -48,9 +48,17 @@ const getFreshToken = () => {
     .finally(() => { isRefreshing = false; });
 };
 
+// 로그인, 가입, 갱신, 로그아웃은 Access 토큰을 붙이지도, 401 에 갱신을 시도하지도 않는다.
+// 🛑 전에는 갱신 요청(/refresh)도 이 인터셉터를 지나면서 만료된 토큰을 보고 자기 자신이
+//    끝나기를 큐에서 기다렸다. 갱신 요청이 아예 나가지 않아 화면이 멈췄다.
+//    로그인 실패(401)에도 갱신과 재전송을 해서 한 번 틀린 것이 두 번으로 세어졌다.
+const AUTH_ENDPOINTS = [ENDPOINTS.LOGIN, ENDPOINTS.REGISTER, ENDPOINTS.REFRESH, ENDPOINTS.LOGOUT];
+export const isAuthEndpoint = (url = "") => AUTH_ENDPOINTS.some((p) => url.includes(p));
+
 // ── 요청 인터셉터: 토큰 주입 ─────────────────────────────────────────────────
 apiClient.interceptors.request.use(
   async (config) => {
+    if (isAuthEndpoint(config.url)) return config;
     const accessToken = localStorage.getItem("accessToken");
     if (!accessToken) return config;
 
@@ -79,10 +87,13 @@ apiClient.interceptors.response.use(
   async (error) => {
     const original = error.config;
 
-    // refresh 엔드포인트 자체의 401은 재시도 없이 즉시 로그아웃
-    const isRefreshCall = original?.url?.includes(ENDPOINTS.REFRESH);
-    if (error.response?.status === 401 && isRefreshCall) {
+    // refresh 자체의 401 은 재시도 없이 바로 로그아웃
+    if (error.response?.status === 401 && original?.url?.includes(ENDPOINTS.REFRESH)) {
       forceLogout();
+      return Promise.reject(error);
+    }
+    // 로그인, 가입, 로그아웃의 401 은 그대로 돌려준다(비밀번호가 틀린 것이다)
+    if (isAuthEndpoint(original?.url)) {
       return Promise.reject(error);
     }
 
