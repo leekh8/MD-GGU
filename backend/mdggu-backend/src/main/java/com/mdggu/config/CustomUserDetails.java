@@ -1,6 +1,7 @@
 package com.mdggu.config;
 
 import com.mdggu.model.User;
+import com.mdggu.model.UserRole;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -18,7 +19,9 @@ public class CustomUserDetails implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return List.of(new SimpleGrantedAuthority(user.getRole().name())); // 사용자 권한 정보 반환
+        // role 이 비어 있는 옛 행은 일반 사용자로 본다
+        UserRole role = user.getRole() == null ? UserRole.USER : user.getRole();
+        return List.of(new SimpleGrantedAuthority(role.name()));
     }
 
     @Override
