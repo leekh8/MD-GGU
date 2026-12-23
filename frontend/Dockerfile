@@ -78,6 +78,9 @@ FROM nginx:alpine
 # 어느 쪽이 응답했는지 가리기 어려워진다.
 RUN rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/app.conf
+COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
+# 설정이 깨졌으면 여기서 멈춘다(기동에서 죽으면 배포 로그 끝에서야 보인다)
+RUN nginx -t
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 3000
