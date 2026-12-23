@@ -216,6 +216,48 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    @DisplayName("탈퇴 뒤 같은 이메일로 다시 가입해도 예전 토큰은 새 계정에 통하지 않는다")
+    void oldTokensDoNotWorkForReRegisteredAccount() throws Exception {
+        Session old = signUpAndLogin();
+        mockMvc.perform(delete("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, old.bearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("currentPassword", PASSWORD))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("email", old.email(), "password", "another-pass-99"))))
+                .andExpect(status().isOk());
+        Session fresh = login(old.email(), "another-pass-99");
+        createDocument(fresh, "new owner doc", "x");
+
+        mockMvc.perform(get("/api/v1/documents").header(HttpHeaders.AUTHORIZATION, old.bearer()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(old.refreshCookie()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/documents").header(HttpHeaders.AUTHORIZATION, fresh.bearer()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("비밀번호를 바꾸면 그 전에 나간 Access, Refresh 토큰을 받지 않는다")
+    void passwordChangeRevokesOldTokens() throws Exception {
+        Session s = signUpAndLogin();
+        mockMvc.perform(put("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, s.bearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("newPassword", "rotated-pass-1", "currentPassword", PASSWORD))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/documents").header(HttpHeaders.AUTHORIZATION, s.bearer()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(s.refreshCookie()))
+                .andExpect(status().isUnauthorized());
+
+        Session again = login(s.email(), "rotated-pass-1");
+        mockMvc.perform(get("/api/v1/documents").header(HttpHeaders.AUTHORIZATION, again.bearer()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("공개 경로와 관리자 경로, 본문 상한")
     void publicAdminAndLimits() throws Exception {
         mockMvc.perform(get("/health")).andExpect(status().isOk());

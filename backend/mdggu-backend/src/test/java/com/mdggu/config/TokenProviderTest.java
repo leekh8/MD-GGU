@@ -77,6 +77,39 @@ class TokenProviderTest {
         assertThat(provider.getValidSubject(null, TokenProvider.ACCESS)).isEmpty();
     }
 
+    private static CustomUserDetails account(long id, String email) {
+        com.mdggu.model.User u = new com.mdggu.model.User();
+        u.setId(id);
+        u.setEmail(email);
+        u.setPassword("hash");
+        u.setRole(com.mdggu.model.UserRole.USER);
+        return new CustomUserDetails(u);
+    }
+
+    @Test
+    @DisplayName("토큰은 발급한 계정 id 와 토큰 판에만 맞는다 (재가입 계정, 비밀번호 변경 뒤에는 안 맞는다)")
+    void tokenIsBoundToAccountIdAndVersion() {
+        CustomUserDetails original = account(1L, "a@example.com");
+        String token = provider.generateAccessToken(original);
+        TokenProvider.TokenClaims claims = provider.getValidClaims(token, TokenProvider.ACCESS).orElseThrow();
+
+        assertThat(provider.matchesUser(claims, original)).isTrue();
+        // 탈퇴 뒤 같은 이메일로 다시 가입하면 id 가 다르다
+        assertThat(provider.matchesUser(claims, account(2L, "a@example.com"))).isFalse();
+
+        // 비밀번호를 바꾸면 판이 오른다
+        com.mdggu.model.User bumped = new com.mdggu.model.User();
+        bumped.setId(1L);
+        bumped.setEmail("a@example.com");
+        bumped.bumpTokenVersion();
+        assertThat(provider.matchesUser(claims, new CustomUserDetails(bumped))).isFalse();
+
+        // id, 판이 없는 토큰은 우리 계정과 맞추지 않는다
+        String plain = provider.generateAccessToken(user);
+        TokenProvider.TokenClaims plainClaims = provider.getValidClaims(plain, TokenProvider.ACCESS).orElseThrow();
+        assertThat(provider.matchesUser(plainClaims, original)).isFalse();
+    }
+
     @Test
     @DisplayName("짧은 키, 예시 키는 기동에서 막는다")
     void rejectsWeakSecrets() {

@@ -135,7 +135,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
                 .andExpect(content().string(not(containsString("refresh.token.here"))))
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, allOf(
-                        startsWith("refreshToken=refresh.token.here"),
+                        org.hamcrest.Matchers.startsWith("refreshToken=refresh.token.here"),
                         containsString("HttpOnly"),
                         containsString("Secure"),
                         containsString("SameSite=None"),

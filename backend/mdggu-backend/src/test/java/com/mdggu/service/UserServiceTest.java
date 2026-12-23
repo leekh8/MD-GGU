@@ -5,6 +5,8 @@ import com.mdggu.model.User;
 import com.mdggu.model.UserRole;
 import com.mdggu.repository.DocumentRepository;
 import com.mdggu.repository.UserRepository;
+import com.mdggu.security.LoginAttemptService;
+import com.mdggu.security.TooManyAttemptsException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -20,7 +22,9 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -33,6 +37,7 @@ class UserServiceTest {
     @Mock UserRepository userRepository;
     @Mock DocumentRepository documentRepository;
     @Mock PasswordEncoder passwordEncoder;
+    @Mock LoginAttemptService loginAttempts;
     @InjectMocks UserService userService;
 
     @BeforeEach
@@ -149,6 +154,31 @@ class UserServiceTest {
         User saved = userService.updateCurrentUser(new UpdateProfileRequest(null, null, "newPassword1", "oldPassword1"));
 
         assertThat(saved.getPassword()).isEqualTo("newHash");
+        // 예전 토큰을 무효로 만든다
+        assertThat(saved.getTokenVersion()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("공백만 있는 새 비밀번호는 거부한다 (전에는 조용히 건너뛰고 성공이라 답했다)")
+    void update_blankNewPassword_rejected() {
+        loginAs("test@example.com");
+        given(passwordEncoder.matches("oldPassword1", "existingHash")).willReturn(true);
+
+        assertThatThrownBy(() -> userService.updateCurrentUser(
+                new UpdateProfileRequest(null, null, "          ", "oldPassword1")))
+                .isInstanceOf(InvalidRequestException.class);
+    }
+
+    @Test
+    @DisplayName("지금 비밀번호 확인도 시도 제한에 걸린다")
+    void update_currentPasswordCheck_isThrottled() {
+        loginAs("test@example.com");
+        given(loginAttempts.tryAcquire("test@example.com")).willReturn(Optional.of(Duration.ofMinutes(3)));
+
+        assertThatThrownBy(() -> userService.updateCurrentUser(
+                new UpdateProfileRequest(null, null, "newPassword1", "oldPassword1")))
+                .isInstanceOf(TooManyAttemptsException.class);
+        then(passwordEncoder).should(never()).matches(anyString(), anyString());
     }
 
     @Test
