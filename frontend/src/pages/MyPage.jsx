@@ -2,12 +2,14 @@ import React, { useEffect, useState } from "react";
 import { useAuth } from "../components/AuthProvider";
 import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
+import { useNavigate } from "react-router-dom";
 
 const PYTHON_URL = import.meta.env.VITE_PYTHON_URL || "";
 
 const MyPage = () => {
   const { t } = useTranslation();
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, logout } = useAuth();
+  const navigate = useNavigate();
   const [email, setEmail]               = useState("");
   const [username, setUsername]         = useState("");
   const [password, setPassword]         = useState("");
@@ -59,6 +61,14 @@ const MyPage = () => {
       setError(t("usernameCharacterError"));
       return;
     }
+    if (password && !password.trim()) {
+      setError(t("passwordTooShort"));
+      return;
+    }
+    if (password && password.length < 8) {
+      setError(t("passwordTooShort"));
+      return;
+    }
     if (password && password !== confirmPassword) {
       setError(t("passwordsDoNotMatch"));
       return;
@@ -76,6 +86,12 @@ const MyPage = () => {
         ? { username, newPassword: password, currentPassword }
         : { username };
       await updateUser(payload);
+      if (password) {
+        // 비밀번호를 바꾸면 서버가 그 전에 나간 토큰을 전부 무효로 한다. 새 비밀번호로 다시 로그인
+        await logout();
+        navigate("/login");
+        return;
+      }
       setSuccess(t("profileUpdated"));
       setPassword("");
       setConfirmPassword("");
