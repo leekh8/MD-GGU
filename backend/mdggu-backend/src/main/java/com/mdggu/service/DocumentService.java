@@ -57,6 +57,12 @@ public class DocumentService {
     public Optional<Document> updateOwnedDocument(Long id, String title, String content) {
         return documentRepository.findByIdAndUsername(id, currentUsername())
                 .map(document -> {
+                    // 본문이 바뀌면 예전 본문으로 만든 요약, 이모지, 참고링크는 맞지 않는다
+                    if (!java.util.Objects.equals(document.getContent(), content)) {
+                        document.setSummary(null);
+                        document.getEmojis().clear();
+                        document.getRefs().clear();
+                    }
                     document.setTitle(title);
                     document.setContent(content);
                     return documentRepository.save(document);
@@ -83,7 +89,7 @@ public class DocumentService {
                             document.getContent() == null ? "" : document.getContent());
                     document.setSummary((String) result.get("summary"));
                     document.setEmojis(fitColumn((List<String>) result.get("emojis")));
-                    document.setRefs(fitColumn((List<String>) result.get("refs")));
+                    document.setRefs(fitRefs((List<String>) result.get("refs")));
                     return documentRepository.save(document);
                 });
     }
@@ -100,6 +106,37 @@ public class DocumentService {
             if (v != null) {
                 out.add(v.length() > MAX_ELEMENT_CHARS ? v.substring(0, MAX_ELEMENT_CHARS - 1) + "…" : v);
             }
+        }
+        return out;
+    }
+
+    /**
+     * 참고링크 "[n] 글자 - 주소" 를 255자 칸에 맞춘다. 글자 쪽을 줄이고 주소는 자르지 않는다
+     * (잘린 주소는 쓸 수 없다). 주소만으로 넘치면 그 링크는 저장하지 않는다.
+     */
+    static List<String> fitRefs(List<String> refs) {
+        List<String> out = new ArrayList<>();
+        if (refs == null) {
+            return out;
+        }
+        for (String ref : refs) {
+            if (out.size() >= MAX_ELEMENTS || ref == null) {
+                continue;
+            }
+            if (ref.length() <= MAX_ELEMENT_CHARS) {
+                out.add(ref);
+                continue;
+            }
+            int sep = ref.lastIndexOf(" - http");
+            if (sep < 0) {
+                continue;
+            }
+            String url = ref.substring(sep + 3);
+            int room = MAX_ELEMENT_CHARS - url.length() - 4; // "… - "
+            if (room < 4) {
+                continue;
+            }
+            out.add(ref.substring(0, Math.min(sep, room)) + "… - " + url);
         }
         return out;
     }

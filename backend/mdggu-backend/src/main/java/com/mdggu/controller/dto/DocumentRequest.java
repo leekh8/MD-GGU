@@ -1,6 +1,7 @@
 package com.mdggu.controller.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -9,7 +10,8 @@ import jakarta.validation.constraints.Size;
  */
 public record DocumentRequest(
         @NotBlank @Size(max = 255) String title,
-        @Size(max = DocumentRequest.MAX_CONTENT_CHARS) String content) {
+        // 빠뜨리면 400. 비워 두면 본문이 빈 문자열로 덮이는 것을 막는다(PUT 은 통째 교체다)
+        @NotNull @Size(max = DocumentRequest.MAX_CONTENT_CHARS) String content) {
 
     public static final int MAX_CONTENT_CHARS = 500_000;
 
