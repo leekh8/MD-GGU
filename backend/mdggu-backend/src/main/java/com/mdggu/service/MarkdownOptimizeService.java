@@ -152,10 +152,13 @@ public class MarkdownOptimizeService {
                 .split("\\s+");
     }
 
+    // 🛑 전에는 "이" 가 두 번 들어 있었다. Set.of 는 중복을 받지 않고 IllegalArgumentException
+    //    을 던진다. 그것이 클래스 초기화에서 나서 이 서비스 빈을 만들 수 없었고, 그러면
+    //    앱 컨텍스트가 뜨지 않는다. CI 통합 테스트가 처음 컨텍스트를 띄우면서 드러났다.
     private static final Set<String> STOPWORDS = Set.of(
             "the", "a", "an", "is", "are", "was", "were", "and", "or", "but",
             "in", "on", "at", "to", "for", "of", "with", "this", "that",
-            "이", "그", "저", "을", "를", "이", "가", "은", "는", "에", "의", "와", "과"
+            "이", "그", "저", "을", "를", "가", "은", "는", "에", "의", "와", "과"
     );
 
     private Map<String, Integer> computeTermFrequency(String text) {
