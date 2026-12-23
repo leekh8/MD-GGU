@@ -8,7 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.Ordered;
+import org.springframework.boot.autoconfigure.security.SecurityProperties;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -22,10 +22,12 @@ import java.nio.charset.StandardCharsets;
  *
  * <p>Tomcat 의 max-http-form-post-size 는 폼 본문에만 걸리고 JSON 본문에는 상한이 없다.
  * 큰 JSON 하나로 메모리를 채울 수 있어서 여기서 막는다. Content-Length 가 넘으면 바로
- * 413, 길이를 안 밝힌 본문(chunked)은 읽는 동안 세다가 넘으면 읽기를 끊는다.
+ * 413, 길이를 안 밝힌 본문(chunked)은 읽는 동안 세다가 넘으면 읽기를 끊는다(이때는
+ * 본문을 못 읽은 것으로 처리되어 400 이 나간다).
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+// 보안 필터 체인(CORS 포함) 바로 뒤. 앞에 두면 413 응답에 CORS 헤더가 없어 브라우저가 못 읽는다
+@Order(SecurityProperties.DEFAULT_FILTER_ORDER + 1)
 public class RequestSizeLimitFilter extends OncePerRequestFilter {
 
     private final long maxBytes;
