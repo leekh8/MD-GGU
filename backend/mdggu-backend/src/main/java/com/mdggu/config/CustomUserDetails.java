@@ -24,6 +24,14 @@ public class CustomUserDetails implements UserDetails {
         return List.of(new SimpleGrantedAuthority(role.name()));
     }
 
+    public Long getUserId() {
+        return user.getId();
+    }
+
+    public int getTokenVersion() {
+        return user.getTokenVersion();
+    }
+
     @Override
     public String getPassword() {
         return user.getPassword();

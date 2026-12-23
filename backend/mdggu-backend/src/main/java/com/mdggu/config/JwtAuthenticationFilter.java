@@ -45,9 +45,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (authHeader != null && authHeader.startsWith("Bearer ")
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             String token = authHeader.substring(7).trim();
-            tokenProvider.getValidSubject(token, TokenProvider.ACCESS).ifPresent(subject -> {
+            tokenProvider.getValidClaims(token, TokenProvider.ACCESS).ifPresent(claims -> {
                 try {
-                    UserDetails userDetails = userDetailsService.loadUserByUsername(subject);
+                    UserDetails userDetails = userDetailsService.loadUserByUsername(claims.subject());
+                    if (!tokenProvider.matchesUser(claims, userDetails)) {
+                        log.debug("JWT belongs to an older account or token version");
+                        return;
+                    }
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                             userDetails, null, userDetails.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
