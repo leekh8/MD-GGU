@@ -53,7 +53,11 @@ const getFreshToken = () => {
 //    끝나기를 큐에서 기다렸다. 갱신 요청이 아예 나가지 않아 화면이 멈췄다.
 //    로그인 실패(401)에도 갱신과 재전송을 해서 한 번 틀린 것이 두 번으로 세어졌다.
 const AUTH_ENDPOINTS = [ENDPOINTS.LOGIN, ENDPOINTS.REGISTER, ENDPOINTS.REFRESH, ENDPOINTS.LOGOUT];
-export const isAuthEndpoint = (url = "") => AUTH_ENDPOINTS.some((p) => url.includes(p));
+// 질의 문자열 안에 경로가 들어 있어도 속지 않게 경로 부분만, 끝이 같은지로 본다
+export const isAuthEndpoint = (url = "") => {
+  const path = String(url || "").split(/[?#]/)[0].replace(/\/+$/, "");
+  return AUTH_ENDPOINTS.some((p) => path === p || path.endsWith(p));
+};
 
 // ── 요청 인터셉터: 토큰 주입 ─────────────────────────────────────────────────
 apiClient.interceptors.request.use(

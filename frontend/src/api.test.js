@@ -17,5 +17,8 @@ describe("isAuthEndpoint", () => {
     expect(isAuthEndpoint("/api/v1/documents")).toBe(false);
     expect(isAuthEndpoint("/api/v1/auth/me")).toBe(false);
     expect(isAuthEndpoint(undefined)).toBe(false);
+    // 질의 문자열에 인증 경로가 들어 있어도 일반 요청이다
+    expect(isAuthEndpoint("/api/v1/documents?next=/api/v1/auth/login")).toBe(false);
+    expect(isAuthEndpoint("https://api.example.com/api/v1/auth/refresh")).toBe(true);
   });
 });
