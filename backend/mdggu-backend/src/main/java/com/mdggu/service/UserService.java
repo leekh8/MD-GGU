@@ -1,131 +1,165 @@
 // 사용자 관련 비즈니스 로직
 package com.mdggu.service;
 
-import com.mdggu.controller.AuthController;
+import com.mdggu.controller.dto.UpdateProfileRequest;
 import com.mdggu.model.User;
 import com.mdggu.model.UserRole;
+import com.mdggu.repository.DocumentRepository;
 import com.mdggu.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
 
 @Service
 public class UserService {
-    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
+    private static final Logger log = LoggerFactory.getLogger(UserService.class);
+
+    /** BCrypt 는 72바이트까지만 쓴다. 그 뒤는 잘려서 다른 비밀번호가 같은 해시가 된다 */
+    public static final int MAX_PASSWORD_BYTES = 72;
+    public static final int MIN_PASSWORD_CHARS = 8;
 
     @Autowired
     private UserRepository userRepository;
 
     @Autowired
+    private DocumentRepository documentRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     public User registerNewUser(String email, String password) {
-        log.debug("Attempting to register new user with email: {}", email); // 등록 시도 로그 (DEBUG 레벨)
-
-        if (checkIfUserExist(email)) { // 이메일 중복 체크
-            log.warn("Registration failed: Email {} is already taken!", email); // 등록 실패 로그 (WARN 레벨)
-            throw new IllegalArgumentException("Email is already taken!");
+        if (checkIfUserExist(email)) {
+            throw new InvalidRequestException("Email is already taken!");
         }
+        validateNewPassword(password);
         User user = new User();
         user.setEmail(email);
         user.setPassword(passwordEncoder.encode(password));
         user.setRole(UserRole.USER);
+        user.setUsername(generateUsername(email));
 
-        // 사용자 이름 생성 로직 추가
-        String username = generateUsername(email);
-        user.setUsername(username);
-
-        log.info("New user registered with email: {} and username: {}", email, username); // 등록 성공 로그 (INFO 레벨)
-
+        log.info("New user registered");
         return userRepository.save(user);
     }
 
     public boolean checkIfUserExist(String email) {
-        log.debug("Checking if user with email {} exists", email); // 사용자 존재 여부 확인 로그 (DEBUG 레벨)
-        return userRepository.findByEmail(email) != null; // 이메일로 중복 체크
+        return userRepository.findByEmail(email) != null;
+    }
+
+    public static boolean exceedsBcryptLimit(String password) {
+        return password != null && password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES;
+    }
+
+    private void validateNewPassword(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_CHARS) {
+            throw new InvalidRequestException("Password must be at least 8 characters long");
+        }
+        if (exceedsBcryptLimit(password)) {
+            throw new InvalidRequestException("Password must be at most 72 bytes");
+        }
     }
 
     private String generateUsername(String email) {
-        String[] parts = email.split("@");
-        String baseUsername = parts[0]; // 이메일의 로컬 부분을 기본 사용자 이름으로 사용
+        String baseUsername = email.split("@")[0].replaceAll("[^a-zA-Z0-9._-]", "");
+        if (baseUsername.length() < 2) {
+            baseUsername = "user";
+        }
+        if (baseUsername.length() > 16) {
+            baseUsername = baseUsername.substring(0, 16);
+        }
 
-        // 중복 체크 및 고유한 사용자 이름 생성
         String username = baseUsername;
         int count = 1;
         while (userRepository.findByUsername(username) != null) {
             username = baseUsername + count;
             count++;
         }
-
-        log.debug("Generated username {} for email {}", username, email); // 생성된 사용자 이름 로그 (DEBUG 레벨)
         return username;
     }
 
+    /** 로그인한 사용자. 없으면 AuthenticationCredentialsNotFoundException(401) */
     public User getCurrentUser() {
         String email = getEmailFromSecurityContext();
         if (email == null) {
-            log.warn("getCurrentUser() called but no authenticated user found"); // 인증되지 않은 사용자 접근 시도 로그 (WARN 레벨)
             throw new AuthenticationCredentialsNotFoundException("User is not authenticated");
         }
-        log.debug("Fetching current user with email: {}", email); // 현재 사용자 정보 조회 로그 (DEBUG 레벨)
-        return userRepository.findByEmail(email);
+        User user = userRepository.findByEmail(email);
+        if (user == null) {
+            throw new AuthenticationCredentialsNotFoundException("User no longer exists");
+        }
+        return user;
     }
 
-    public void updateCurrentUser(User updatedUser) {
-        log.debug("Attempting to update current user with data: {}", updatedUser); // 사용자 정보 업데이트 시도 로그 (DEBUG 레벨)
+    @Transactional
+    public User updateCurrentUser(UpdateProfileRequest request) {
         User currentUser = getCurrentUser();
 
-        String newEmail = updatedUser.getEmail();
-        String newUsername = updatedUser.getUsername(); // 새로운 닉네임
-
-        // 닉네임 중복 확인
-        if (!currentUser.getUsername().equals(newUsername) && userRepository.findByUsername(newUsername) != null) {
-            throw new IllegalArgumentException("Username is already taken!");
+        // 이메일은 문서 소유자 값과 토큰 subject 로 쓰인다. 바꾸면 문서가 주인을 잃고,
+        // 옛 이메일로 새로 가입한 사람이 그 문서를 보게 된다. 그래서 바꾸지 않는다.
+        String newEmail = request.email();
+        if (newEmail != null && !newEmail.isBlank() && !newEmail.equals(currentUser.getEmail())) {
+            throw new InvalidRequestException("Email cannot be changed");
         }
 
-        // 닉네임 길이 제한 (2~20자)
-        if (newUsername.length() < 2 || newUsername.length() > 20) {
-            throw new IllegalArgumentException("Username must be between 2 and 20 characters long");
+        String newUsername = request.username();
+        if (newUsername != null && !newUsername.isBlank() && !newUsername.equals(currentUser.getUsername())) {
+            if (newUsername.length() < 2 || newUsername.length() > 20) {
+                throw new InvalidRequestException("Username must be between 2 and 20 characters long");
+            }
+            if (!newUsername.matches("^[a-zA-Z0-9._-]+$")) {
+                throw new InvalidRequestException("Username can only contain alphanumeric characters and '.', '_', '-'");
+            }
+            if (userRepository.findByUsername(newUsername) != null) {
+                throw new InvalidRequestException("Username is already taken!");
+            }
+            currentUser.setUsername(newUsername);
         }
 
-        // 특수 문자 제한 (영숫자와 일부 특수 문자만 허용)
-        if (!newUsername.matches("^[a-zA-Z0-9._-]+$")) {
-            throw new IllegalArgumentException("Username can only contain alphanumeric characters and '.', '_', '-'");
-        }
-
-        if (!currentUser.getEmail().equals(newEmail) && checkIfUserExist(newEmail)) {
-            throw new IllegalArgumentException("Email is already taken!");
-        }
-
-        currentUser.setEmail(newEmail);
-        currentUser.setUsername(newUsername);
-        // 비밀번호는 값이 있을 때만 변경 (빈 값 전달 시 기존 비밀번호 유지)
-        String newPassword = updatedUser.getPassword();
+        // 비밀번호는 값이 있을 때만 바꾼다. 바꿀 때는 지금 비밀번호를 같이 받는다.
+        // Access 토큰만 훔친 쪽이 비밀번호를 바꿔 계정을 가져가지 못하게 한다.
+        String newPassword = request.newPassword();
         if (newPassword != null && !newPassword.isBlank()) {
+            requireCurrentPassword(currentUser, request.currentPassword());
+            validateNewPassword(newPassword);
             currentUser.setPassword(passwordEncoder.encode(newPassword));
         }
-        userRepository.save(currentUser);
-        log.info("User info updated successfully for email: {}", updatedUser.getEmail());
+
+        return userRepository.save(currentUser);
     }
 
-    public void deleteCurrentUser() {
+    /** 탈퇴. 지금 비밀번호를 확인하고, 그 사용자의 문서도 같이 지운다 */
+    @Transactional
+    public void deleteCurrentUser(String currentPassword) {
         User currentUser = getCurrentUser();
-        log.info("Deleting user account: {}", currentUser.getEmail()); // 사용자 계정 삭제 로그 (INFO 레벨)
+        requireCurrentPassword(currentUser, currentPassword);
+        documentRepository.deleteAllByUsername(currentUser.getEmail());
         userRepository.delete(currentUser);
+        log.info("User account deleted: id={}", currentUser.getId());
+    }
+
+    private void requireCurrentPassword(User user, String currentPassword) {
+        if (currentPassword == null || currentPassword.isBlank()
+                || exceedsBcryptLimit(currentPassword)
+                || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new InvalidRequestException("Current password is incorrect");
+        }
     }
 
     private String getEmailFromSecurityContext() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-
-        if (authentication == null || !authentication.isAuthenticated()) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
             return null;
         }
-
         return authentication.getName();
     }
 }
