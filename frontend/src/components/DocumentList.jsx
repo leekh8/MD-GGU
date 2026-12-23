@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { getAllDocuments } from "../api";
+import { filterAndSortDocuments } from "../utils/documentList";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
@@ -18,6 +19,7 @@ function DocumentList() {
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState("");
   const [sort, setSort]           = useState("newest"); // "newest" | "oldest" | "name"
+  const [query, setQuery]         = useState("");
 
   const fetchDocuments = useCallback(async () => {
     setLoading(true);
@@ -36,13 +38,10 @@ function DocumentList() {
     fetchDocuments();
   }, [fetchDocuments]);
 
-  const sortedDocuments = useMemo(() => {
-    const copy = [...documents];
-    if (sort === "newest") return copy.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-    if (sort === "oldest") return copy.sort((a, b) => new Date(a.updatedAt) - new Date(b.updatedAt));
-    if (sort === "name")   return copy.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
-    return copy;
-  }, [documents, sort]);
+  const sortedDocuments = useMemo(
+    () => filterAndSortDocuments(documents, query, sort),
+    [documents, query, sort]
+  );
 
   return (
     <>
@@ -54,7 +53,16 @@ function DocumentList() {
           <h1 className="text-2xl font-bold text-gray-800 dark:text-white">
             {t("documents")}
           </h1>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* 제목, 본문 검색 */}
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("searchDocuments")}
+              aria-label={t("searchDocuments")}
+              className="form-input mt-0 w-48 text-sm py-1.5"
+            />
             {/* 정렬 선택 */}
             <div className="flex items-center gap-1 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden text-sm">
               {[
@@ -106,7 +114,13 @@ function DocumentList() {
         )}
 
         {/* 빈 상태 */}
-        {!loading && !error && sortedDocuments.length === 0 && (
+        {!loading && !error && documents.length > 0 && sortedDocuments.length === 0 && (
+          <p className="text-center text-gray-500 dark:text-gray-400 py-16">
+            {t("noSearchResults")}
+          </p>
+        )}
+
+        {!loading && !error && documents.length === 0 && (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <DocumentTextIcon className="h-16 w-16 text-gray-300 dark:text-gray-600 mb-4" />
             <p className="text-gray-500 dark:text-gray-400 text-lg mb-2">
