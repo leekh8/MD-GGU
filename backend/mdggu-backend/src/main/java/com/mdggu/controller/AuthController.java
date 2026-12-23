@@ -9,6 +9,7 @@ import com.mdggu.controller.dto.RegisterRequest;
 import com.mdggu.controller.dto.UpdateProfileRequest;
 import com.mdggu.controller.dto.UserResponse;
 import com.mdggu.security.LoginAttemptService;
+import com.mdggu.security.TooManyAttemptsException;
 import com.mdggu.service.CustomUserDetailsService;
 import com.mdggu.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,7 +37,6 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
-import java.util.Map;
 import java.util.Optional;
 
 @Tag(name = "Auth", description = "회원가입, 로그인, 토큰 갱신, 내 정보 관리")
@@ -70,14 +70,18 @@ public class AuthController {
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<LoginResponse>> refreshToken(HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = tokenProvider.resolveToken(request, RefreshTokenCookie.NAME);
-        Optional<String> subject = tokenProvider.getValidSubject(refreshToken, TokenProvider.REFRESH);
-        if (subject.isEmpty()) {
+        Optional<TokenProvider.TokenClaims> claims = tokenProvider.getValidClaims(refreshToken, TokenProvider.REFRESH);
+        if (claims.isEmpty()) {
             return unauthorized(response, "Invalid refresh token");
         }
         UserDetails userDetails;
         try {
-            userDetails = userDetailsService.loadUserByUsername(subject.get());
+            userDetails = userDetailsService.loadUserByUsername(claims.get().subject());
         } catch (UsernameNotFoundException e) {
+            return unauthorized(response, "Invalid refresh token");
+        }
+        // 탈퇴 뒤 같은 이메일로 다시 가입한 계정, 비밀번호를 바꾼 계정에는 예전 토큰이 안 통한다
+        if (!tokenProvider.matchesUser(claims.get(), userDetails)) {
             return unauthorized(response, "Invalid refresh token");
         }
         String accessToken = tokenProvider.generateAccessToken(userDetails);
@@ -108,19 +112,15 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<?>> loginUser(@Valid @RequestBody LoginRequest request,
                                                     HttpServletResponse response) {
-        Optional<Duration> blocked = loginAttempts.blockedFor(request.email());
+        // 비밀번호를 확인하기 전에 시도를 센다. 동시에 보낸 요청도 하나씩 센다
+        Optional<Duration> blocked = loginAttempts.tryAcquire(request.email());
         if (blocked.isPresent()) {
-            long seconds = Math.max(1, blocked.get().toSeconds());
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
-                    .body(new ApiResponse<>(false, message("tooManyLoginAttempts",
-                            "Too many failed login attempts. Try again later."),
-                            Map.of("retryAfterSeconds", seconds)));
+            throw new TooManyAttemptsException(blocked.get());
         }
 
-        // BCrypt 는 72바이트 넘는 비밀번호를 받지 않는다. 인증 시도로 넘기지 않고 실패로 센다
+        // BCrypt 는 72바이트 넘는 비밀번호를 받지 않는다(Spring Security 가 예외를 낸다).
+        // 인증으로 넘기지 않고 실패로 둔다. 시도는 위에서 이미 셌다
         if (UserService.exceedsBcryptLimit(request.password())) {
-            loginAttempts.recordFailure(request.email());
             return invalidCredentials();
         }
 
@@ -147,7 +147,6 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(new ApiResponse<>(false, message("accountDisabled", "Account is disabled")));
         } catch (AuthenticationException e) {
-            loginAttempts.recordFailure(request.email());
             log.info("Login failed");
             return invalidCredentials();
         }

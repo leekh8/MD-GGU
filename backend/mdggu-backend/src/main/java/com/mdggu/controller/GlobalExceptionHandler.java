@@ -1,20 +1,26 @@
 package com.mdggu.controller;
 
+import com.mdggu.security.TooManyAttemptsException;
 import com.mdggu.service.InvalidRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.Map;
 
 /**
  * 오류 응답을 한 모양(ApiResponse)으로 맞추고, 예외 메시지가 그대로 나가지 않게 한다.
@@ -40,6 +46,29 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidRequestException.class)
     public ResponseEntity<ApiResponse<Void>> handleInvalid(InvalidRequestException ex) {
         return ResponseEntity.badRequest().body(new ApiResponse<>(false, ex.getMessage()));
+    }
+
+    @ExceptionHandler(TooManyAttemptsException.class)
+    public ResponseEntity<ApiResponse<Map<String, Long>>> handleTooMany(TooManyAttemptsException ex) {
+        long seconds = ex.retryAfterSeconds();
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+                .body(new ApiResponse<>(false, "Too many failed attempts. Try again later.",
+                        Map.of("retryAfterSeconds", seconds)));
+    }
+
+    /** 동시에 같은 이메일, 닉네임으로 저장하면 유일성 제약에 걸린다. 500 이 아니라 409 */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleConflict(DataIntegrityViolationException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResponse<>(false, "Conflict"));
+    }
+
+    /** DB 장애처럼 인증 도중의 서버 오류는 401 이 아니라 500 이다 */
+    @ExceptionHandler(InternalAuthenticationServiceException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInternalAuth(InternalAuthenticationServiceException ex) {
+        log.error("Authentication service failure", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(new ApiResponse<>(false, "An unexpected error occurred."));
     }
 
     @ExceptionHandler(AuthenticationException.class)

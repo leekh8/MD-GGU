@@ -6,6 +6,8 @@ import com.mdggu.model.User;
 import com.mdggu.model.UserRole;
 import com.mdggu.repository.DocumentRepository;
 import com.mdggu.repository.UserRepository;
+import com.mdggu.security.LoginAttemptService;
+import com.mdggu.security.TooManyAttemptsException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,9 @@ public class UserService {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private LoginAttemptService loginAttempts;
+
     public User registerNewUser(String email, String password) {
         if (checkIfUserExist(email)) {
             throw new InvalidRequestException("Email is already taken!");
@@ -60,7 +65,10 @@ public class UserService {
     }
 
     private void validateNewPassword(String password) {
-        if (password == null || password.length() < MIN_PASSWORD_CHARS) {
+        if (password == null || password.isBlank()) {
+            throw new InvalidRequestException("Password must not be blank");
+        }
+        if (password.length() < MIN_PASSWORD_CHARS) {
             throw new InvalidRequestException("Password must be at least 8 characters long");
         }
         if (exceedsBcryptLimit(password)) {
@@ -127,10 +135,13 @@ public class UserService {
         // 비밀번호는 값이 있을 때만 바꾼다. 바꿀 때는 지금 비밀번호를 같이 받는다.
         // Access 토큰만 훔친 쪽이 비밀번호를 바꿔 계정을 가져가지 못하게 한다.
         String newPassword = request.newPassword();
-        if (newPassword != null && !newPassword.isBlank()) {
+        if (newPassword != null && !newPassword.isEmpty()) {
             requireCurrentPassword(currentUser, request.currentPassword());
             validateNewPassword(newPassword);
             currentUser.setPassword(passwordEncoder.encode(newPassword));
+            // 다른 곳에 남은 토큰(훔친 것 포함)을 더는 받지 않는다. 이 요청을 보낸 쪽도
+            // 다시 로그인한다
+            currentUser.bumpTokenVersion();
         }
 
         return userRepository.save(currentUser);
@@ -146,12 +157,21 @@ public class UserService {
         log.info("User account deleted: id={}", currentUser.getId());
     }
 
+    /**
+     * 지금 비밀번호 확인. 로그인과 같은 시도 제한을 쓴다. 안 그러면 Access 토큰만 가진
+     * 쪽이 이 길로 비밀번호를 무제한 맞혀 볼 수 있다.
+     */
     private void requireCurrentPassword(User user, String currentPassword) {
-        if (currentPassword == null || currentPassword.isBlank()
-                || exceedsBcryptLimit(currentPassword)
-                || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+        if (currentPassword == null || currentPassword.isEmpty()) {
+            throw new InvalidRequestException("Current password is required");
+        }
+        loginAttempts.tryAcquire(user.getEmail()).ifPresent(wait -> {
+            throw new TooManyAttemptsException(wait);
+        });
+        if (exceedsBcryptLimit(currentPassword) || !passwordEncoder.matches(currentPassword, user.getPassword())) {
             throw new InvalidRequestException("Current password is incorrect");
         }
+        loginAttempts.recordSuccess(user.getEmail());
     }
 
     private String getEmailFromSecurityContext() {
