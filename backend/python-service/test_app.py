@@ -25,6 +25,17 @@ class GenerateNicknameTest(unittest.TestCase):
         r = self.client.get('/generate_nickname?method=markov_chain&seed_text=' + 'a' * 11)
         self.assertEqual(r.status_code, 400)
 
+    def test_deep_learning_unavailable_does_not_leak_details(self):
+        # CI 에는 TensorFlow 가 없어서 이 방식은 503 이어야 한다
+        r = self.client.get('/generate_nickname?method=deep_learning&num_chars=8')
+        if r.status_code == 200:
+            self.skipTest('deep_learning is available in this environment')
+        self.assertEqual(r.status_code, 503)
+        body = r.get_json()
+        self.assertEqual(body['error'], 'deep_learning method is unavailable')
+        health = self.client.get('/health').get_json()
+        self.assertNotIn(':', health.get('deep_learning_error', ''))
+
     def test_cors_only_for_allowed_origins(self):
         with mock.patch.dict(os.environ, {'ALLOWED_ORIGINS': 'https://front.example.com, *'}):
             ok = self.client.get('/health', headers={'Origin': 'https://front.example.com'})

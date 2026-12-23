@@ -60,12 +60,14 @@ def generate_nickname_api():
     except ValueError as e:
         # 잘못된 method 값 등 부르는 쪽이 고칠 수 있는 것
         return jsonify({'error': str(e)}), 400
-    except RuntimeError as e:
+    except RuntimeError:
         # 🛑 TensorFlow 나 모델 로드가 안 되는 것은 **부르는 쪽 잘못이 아니다.**
         #    500 으로 뭉개면 「서버 오류」만 보여서 무엇이 빠졌는지 알 수 없다.
         #    503 과 함께 쓸 수 있는 방식을 같이 알려 준다.
+        #    예외 문장은 응답에 싣지 않는다(모듈 이름, 파일 경로가 들어 있다). 서버 로그에 남긴다.
+        app.logger.exception('deep_learning nickname generation failed')
         return jsonify({
-            'error': str(e),
+            'error': 'deep_learning method is unavailable',
             'available_methods': ['markov_chain'],
         }), 503
 
@@ -85,7 +87,9 @@ def health():
         _load_dl()
         methods.append('deep_learning')
     except Exception as exc:
-        dl_error = f"{type(exc).__name__}: {exc}"
+        # 예외 종류만 싣는다. 메시지에는 파일 경로 같은 내부 정보가 들어 있다
+        app.logger.warning('deep_learning unavailable: %s', exc)
+        dl_error = type(exc).__name__
     body = {'status': 'ok', 'available_methods': methods}
     if dl_error:
         body['deep_learning_error'] = dl_error
