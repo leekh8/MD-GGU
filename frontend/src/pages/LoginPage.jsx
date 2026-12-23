@@ -50,8 +50,12 @@ const LoginPage = () => {
       // login이 방금 조회한 user를 반환 — auth.user는 setUser 비동기라 이 시점엔 아직 stale
       const user = await auth.login(email, password);
       navigate(user?.role === "ADMIN" ? "/admin" : "/");
-    } catch {
-      setSubmitErr(t("incorrectEmailOrPassword"));
+    } catch (err) {
+      setSubmitErr(
+        err?.data?.retryAfterSeconds
+          ? t("tooManyLoginAttempts")
+          : t("incorrectEmailOrPassword")
+      );
     } finally {
       setLoading(false);
     }

@@ -10,8 +10,8 @@ const MyPage = () => {
   const { user, updateUser } = useAuth();
   const [email, setEmail]               = useState("");
   const [username, setUsername]         = useState("");
-  const [method, setMethod]             = useState("deep_learning");
   const [password, setPassword]         = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError]               = useState("");
   const [success, setSuccess]           = useState("");
@@ -29,16 +29,15 @@ const MyPage = () => {
   const generateRandomNickname = async () => {
     setIsGenerating(true);
     try {
+      // deep_learning 방식은 서비스에서 꺼져 있다(503). 전에는 첫 클릭이 늘 그쪽으로 가서 오류가 났다.
       const res = await fetch(
-        `${PYTHON_URL}/generate_nickname?method=${method}&seed_text=md&num_chars=8`
+        `${PYTHON_URL}/generate_nickname?method=markov_chain&num_chars=8`
       );
       const data = await res.json();
-      if (data.error) {
-        setError(data.error);
+      if (!res.ok || data.error) {
+        setError(t("nicknameGenerateFailed"));
       } else {
         setUsername(data.nickname);
-        // 다음 호출 때 방식 교체
-        setMethod((prev) => (prev === "deep_learning" ? "markov_chain" : "deep_learning"));
       }
     } catch {
       setError(t("nicknameGenerateFailed"));
@@ -64,14 +63,23 @@ const MyPage = () => {
       setError(t("passwordsDoNotMatch"));
       return;
     }
+    if (password && !currentPassword) {
+      setError(t("currentPasswordRequired"));
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      const updatedUser = { ...user, email, username, ...(password ? { password } : {}) };
-      await updateUser(updatedUser);
+      // 바꿀 칸만 보낸다. 전에는 {...user} 를 펼쳐 보냈는데, 그 user 에 서버가 준
+      // 비밀번호 해시가 들어 있어서 닉네임만 바꿔도 비밀번호가 해시 글자로 바뀌었다.
+      const payload = password
+        ? { username, newPassword: password, currentPassword }
+        : { username };
+      await updateUser(payload);
       setSuccess(t("profileUpdated"));
       setPassword("");
       setConfirmPassword("");
+      setCurrentPassword("");
     } catch (e) {
       setError(e.message || t("failedToUpdateProfile"));
     } finally {
@@ -140,6 +148,22 @@ const MyPage = () => {
               value={email}
               readOnly
               className="form-input bg-gray-50 dark:bg-gray-700 cursor-not-allowed"
+            />
+          </div>
+
+          {/* 현재 비밀번호 (비밀번호를 바꿀 때만 필요) */}
+          <div>
+            <label htmlFor="currentPassword" className="form-label">
+              {t("currentPassword")}
+            </label>
+            <input
+              type="password"
+              id="currentPassword"
+              placeholder={t("currentPassword")}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="form-input"
+              autoComplete="current-password"
             />
           </div>
 

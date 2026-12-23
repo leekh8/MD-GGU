@@ -140,8 +140,8 @@ export function login(email, password) {
   return apiClient
     .post(ENDPOINTS.LOGIN, { email, password })
     .then((res) => {
-      const loginData = res.data.data;
-      return { accessToken: loginData.accessToken, csrfToken: loginData.csrfToken };
+      // Refresh 토큰은 HttpOnly 쿠키로만 온다. 본문에는 Access 토큰만 있다
+      return { accessToken: res.data.data.accessToken };
     })
     .catch((err) => { throw err.response?.data || err; });
 }
@@ -162,9 +162,15 @@ export function getUser() {
     .catch((err) => { throw err.response?.data || err; });
 }
 
-export const apiUpdateUser = async (updatedUser) => {
-  const response = await apiClient.put(ENDPOINTS.ME, updatedUser);
-  return response.data.data;
+// 바꿀 칸만 보낸다: { username?, newPassword?, currentPassword? }
+export const apiUpdateUser = async (changes) => {
+  try {
+    const response = await apiClient.put(ENDPOINTS.ME, changes);
+    return response.data.data;
+  } catch (err) {
+    // 서버가 준 { success, message } 를 그대로 올려 화면이 이유를 보여 주게 한다
+    throw err.response?.data || err;
+  }
 };
 
 export function apiRefreshToken() {

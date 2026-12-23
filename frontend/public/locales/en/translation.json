@@ -99,5 +99,10 @@
   "updateDocument": "Update Document",
   "sortNewest": "Newest",
   "sortOldest": "Oldest",
-  "sortName": "Name"
+  "sortName": "Name",
+  "searchDocuments": "Search title or content",
+  "noSearchResults": "No matching documents.",
+  "currentPassword": "Current Password",
+  "currentPasswordRequired": "Enter your current password to change it.",
+  "tooManyLoginAttempts": "Too many failed attempts. Please try again later."
 }
